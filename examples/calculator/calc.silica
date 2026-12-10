@@ -1,0 +1,49 @@
+// calc: a small module, tested with the test extension in calc_test.silica.
+
+export add/2;
+export safe_div/2;
+export sign/1;
+export describe/1;
+export average/1;
+
+fn add(a: int64, b: int64) -> int64 {
+    a + b
+}
+
+// a / b, rounded toward zero; (false, 0) when b is 0.
+fn safe_div(a: int64, b: int64) -> (boolean, int64) {
+    case b == 0 of {
+        true -> (false, 0);
+        false -> (true, a / b)
+    }
+}
+
+// :negative, :zero or :positive.
+fn sign(x: int64) -> atom {
+    case x < 0 of {
+        true -> :negative;
+        false -> case x == 0 of {
+            true -> :zero;
+            false -> :positive
+        }
+    }
+}
+
+// "x is negative", "x is zero" or "x is positive".
+fn describe(x: int64) -> string {
+    concat("x is ", atom_name(sign(x)))
+}
+
+fn totals(xs: List[int64, mem(normal)], sum: int64, count: int64) -> (int64, int64) {
+    case xs of {
+        []: List[int64, mem(normal)] -> (sum, count);
+        [h: int64, t: List[int64, mem(normal)]] -> totals(t, sum + h, count + 1)
+    }
+}
+
+// The mean of xs, rounded toward zero; (false, 0) for an empty list.
+fn average(xs: List[int64, mem(normal)]) -> (boolean, int64) {
+    t: (int64, int64) <- totals(xs, 0, 0);
+    (sum: int64, count: int64) <- t;
+    safe_div(sum, count)
+}

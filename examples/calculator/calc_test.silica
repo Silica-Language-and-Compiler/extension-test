@@ -1,0 +1,54 @@
+// Tests for calc, written with the test extension: `silica test .` runs them. Install the
+// extension first (see main.silica).
+
+use calc;
+use test;
+
+fn arithmetic() -> (int64, int64, string) {
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            test@equal_int64("add", calc@add(2, 3), 5),
+            test@equal_int64("add negative", calc@add(0 - 2, 2), 0),
+            test@ok_int64("safe_div", calc@safe_div(17, 5), 3),
+            test@ok_int64("safe_div rounds toward zero", calc@safe_div(0 - 7, 2), 0 - 3),
+            test@refused_int64("safe_div by zero", calc@safe_div(1, 0))
+        ]
+    produces
+        pure test@group("arithmetic", checks)
+    end
+}
+
+fn signs() -> (int64, int64, string) {
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            test@equal_atom("negative", calc@sign(0 - 4), :negative),
+            test@equal_atom("zero", calc@sign(0), :zero),
+            test@equal_atom("positive", calc@sign(9), :positive),
+            test@equal_string("describe", calc@describe(0 - 1), "x is negative"),
+            test@has_suffix("describe zero", calc@describe(0), "zero")
+        ]
+    produces
+        pure test@group("signs", checks)
+    end
+}
+
+fn averages() -> (int64, int64, string) {
+    sequence proc[mem(normal)]
+        some: List[int64, mem(normal)] <- [2, 4, 9];
+        none: List[int64, mem(normal)] <- [];
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            test@ok_int64("average", calc@average(some), 5),
+            test@refused_int64("average of nothing", calc@average(none))
+        ]
+    produces
+        pure test@group("average", checks)
+    end
+}
+
+fn main() -> atom {
+    sequence proc[mem(normal)]
+        groups: List[(int64, int64, string), mem(normal)] <- [arithmetic(), signs(), averages()]
+    produces
+        pure test@report("calc", groups)
+    end
+}

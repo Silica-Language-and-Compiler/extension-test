@@ -1,0 +1,1104 @@
+// test: the Silica unit testing library.
+//
+// A check compares a value the code under test produced (`got`) with the value the test expects
+// (`want`) and returns a check result instead of printing:
+//
+//     (int64, int64, string)      (passed, failed, failures)
+//
+// `passed` and `failed` count checks; `failures` holds one line per failed check, each
+// "<name>: <what went wrong>\n". Results are plain values, so they combine in any order:
+// `group` and `all` add lists of them together, and `report` prints the total, prints each
+// failure on its own line, and gives :ok when nothing failed (the status `silica test` wants).
+//
+//     use test;
+//
+//     fn main() -> atom {
+//         sequence proc[mem(normal)]
+//             checks: List[(int64, int64, string), mem(normal)] <- [
+//                 test@equal_int64("gcd", calc@gcd(12, 18), 6),
+//                 test@equal_string("greeting", calc@greet("Ada"), "Hello, Ada")
+//             ]
+//         produces
+//             pure test@report("calc", checks)
+//         end
+//     }
+//
+// Everything here is pure except `report`, which prints. Nothing allocates in a region, so no
+// function needs a mem(...) effect; the caller's list literal does (SPEC.md §5).
+
+// Results ---------------------------------------------------------------------------------------
+export pass/1;
+export fail/2;
+export check/3;
+export is_true/2;
+export is_false/2;
+
+// Combining and reporting ------------------------------------------------------------------------
+export all/1;
+export group/2;
+export report/2;
+export passed/1;
+export failed/1;
+export failures/1;
+export succeeded/1;
+
+// Equality ---------------------------------------------------------------------------------------
+export equal_int8/3;
+export equal_int16/3;
+export equal_int32/3;
+export equal_int64/3;
+export equal_uint8/3;
+export equal_uint16/3;
+export equal_uint32/3;
+export equal_uint64/3;
+export equal_float32/4;
+export equal_float64/4;
+export equal_boolean/3;
+export equal_char/3;
+export equal_atom/3;
+export equal_string/3;
+
+export not_equal_int64/3;
+export not_equal_uint64/3;
+export not_equal_char/3;
+export not_equal_atom/3;
+export not_equal_string/3;
+
+// Ordering ---------------------------------------------------------------------------------------
+export less_int64/3;
+export at_most_int64/3;
+export greater_int64/3;
+export at_least_int64/3;
+export between_int64/4;
+export less_uint64/3;
+export at_most_uint64/3;
+export greater_uint64/3;
+export at_least_uint64/3;
+export between_uint64/4;
+export less_float64/3;
+export at_most_float64/3;
+export greater_float64/3;
+export at_least_float64/3;
+export between_float64/4;
+
+// Floating point ---------------------------------------------------------------------------------
+export is_nan_float64/2;
+export is_finite_float64/2;
+
+// Strings ----------------------------------------------------------------------------------------
+export has_prefix/3;
+export has_suffix/3;
+export has_substring/3;
+export lacks_substring/3;
+
+// Lists ------------------------------------------------------------------------------------------
+export equal_list_int64/3;
+export equal_list_float64/4;
+export equal_list_boolean/3;
+export equal_list_atom/3;
+export equal_list_string/3;
+
+// Fallible (boolean, value) pairs ---------------------------------------------------------------
+export ok_int64/3;
+export ok_float64/4;
+export ok_string/3;
+export refused_int64/2;
+export refused_float64/2;
+export refused_string/2;
+
+// Text of values, for the details of `check` and `fail` -----------------------------------------
+export text_int64/1;
+export text_uint64/1;
+export text_float64/1;
+export text_boolean/1;
+export text_char/1;
+export text_atom/1;
+export text_string/1;
+
+// ================================================================================================
+// Results
+// ================================================================================================
+
+// One passed check.
+fn pass(name: string) -> (int64, int64, string) {
+    (1, 0, "")
+}
+
+// One failed check, with `reason` saying what went wrong. Line breaks in name and reason are
+// written as \n and \r, so that each failure stays one line.
+fn fail(name: string, reason: string) -> (int64, int64, string) {
+    (0, 1, concat(concat(concat(one_line(name), ": "), one_line(reason)), "\n"))
+}
+
+// Passes when ok is true; otherwise fails with `detail` as the reason.
+fn check(name: string, ok: boolean, detail: string) -> (int64, int64, string) {
+    case ok of {
+        true -> pass(name);
+        false -> fail(name, detail)
+    }
+}
+
+fn is_true(name: string, value: boolean) -> (int64, int64, string) {
+    case value of {
+        true -> pass(name);
+        false -> fail(name, "got false, want true")
+    }
+}
+
+fn is_false(name: string, value: boolean) -> (int64, int64, string) {
+    case value of {
+        true -> fail(name, "got true, want false");
+        false -> pass(name)
+    }
+}
+
+// got and want, as the reason of a failed equality check.
+fn got_want(got: string, want: string) -> string {
+    concat(concat(concat("got ", got), ", want "), want)
+}
+
+// ================================================================================================
+// Combining and reporting
+// ================================================================================================
+
+fn add(a: (int64, int64, string), b: (int64, int64, string)) -> (int64, int64, string) {
+    (pa: int64, fa: int64, la: string) <- a;
+    (pb: int64, fb: int64, lb: string) <- b;
+    (pa + pb, fa + fb, concat(la, lb))
+}
+
+fn sum(xs: List[(int64, int64, string), mem(normal)], acc: (int64, int64, string)) -> (int64, int64, string) {
+    case xs of {
+        []: List[(int64, int64, string), mem(normal)] -> acc;
+        [h: (int64, int64, string), t: List[(int64, int64, string), mem(normal)]] -> sum(t, add(acc, h))
+    }
+}
+
+// Every result in the list, added together, in list order.
+fn all(results: List[(int64, int64, string), mem(normal)]) -> (int64, int64, string) {
+    sum(results, (0, 0, ""))
+}
+
+// Like `all`, and each failure's name is prefixed with "<name> / ".
+fn group(name: string, results: List[(int64, int64, string), mem(normal)]) -> (int64, int64, string) {
+    total: (int64, int64, string) <- all(results);
+    (p: int64, f: int64, log: string) <- total;
+    (p, f, prefix_lines(log, concat(one_line(name), " / "), 0, length_chars(log), ""))
+}
+
+// Every line of `log` (each ending in "\n") with `prefix` in front.
+fn prefix_lines(log: string, prefix: string, start: int64, size: int64, acc: string) -> string {
+    case start >= size of {
+        true -> acc;
+        false -> {
+            line: string <- substring_until_char(log, start, '\n');
+            next: string <- concat(concat(concat(acc, prefix), line), "\n");
+            prefix_lines(log, prefix, start + length_chars(line) + 1, size, next)
+        }
+    }
+}
+
+// Prints "<suite>: N passed, M failed", then one "FAIL <name>: <reason>" line per failure.
+// :ok when no check failed and at least one ran; :fail otherwise (an empty suite tests nothing).
+fn report(suite: string, results: List[(int64, int64, string), mem(normal)]) -> atom {
+    total: (int64, int64, string) <- all(results);
+    (p: int64, f: int64, log: string) <- total;
+    shown: string <- prefix_lines(log, "FAIL ", 0, length_chars(log), "");
+    ran_none: boolean <- (p + f) == 0;
+    sequence proc[device_io]
+        _: atom <- print(one_line(suite));
+        _: atom <- print(": ");
+        _: atom <- print(text_int64(p));
+        _: atom <- print(" passed, ");
+        _: atom <- print(text_int64(f));
+        _: atom <- println(" failed");
+        _: atom <- print(shown);
+        _: atom <- print(empty_note(ran_none))
+    produces
+        pure case f == 0 and not ran_none of {
+            true -> :ok;
+            false -> :fail
+        }
+    end
+}
+
+fn empty_note(ran_none: boolean) -> string {
+    case ran_none of {
+        true -> "FAIL no checks ran\n";
+        false -> ""
+    }
+}
+
+// The number of checks in r that passed.
+fn passed(r: (int64, int64, string)) -> int64 {
+    (p: int64, _f: int64, _log: string) <- r;
+    p
+}
+
+// The number of checks in r that failed.
+fn failed(r: (int64, int64, string)) -> int64 {
+    (_p: int64, f: int64, _log: string) <- r;
+    f
+}
+
+// The failure lines of r, each "<name>: <reason>\n"; "" when nothing failed.
+fn failures(r: (int64, int64, string)) -> string {
+    (_p: int64, _f: int64, log: string) <- r;
+    log
+}
+
+// true when no check in r failed.
+fn succeeded(r: (int64, int64, string)) -> boolean {
+    failed(r) == 0
+}
+
+// ================================================================================================
+// Equality
+// ================================================================================================
+
+fn equal_int64(name: string, got: int64, want: int64) -> (int64, int64, string) {
+    case got == want of {
+        true -> pass(name);
+        false -> fail(name, got_want(text_int64(got), text_int64(want)))
+    }
+}
+
+fn equal_int8(name: string, got: int8, want: int8) -> (int64, int64, string) {
+    equal_int64(name, to_int64(got), to_int64(want))
+}
+
+fn equal_int16(name: string, got: int16, want: int16) -> (int64, int64, string) {
+    equal_int64(name, to_int64(got), to_int64(want))
+}
+
+fn equal_int32(name: string, got: int32, want: int32) -> (int64, int64, string) {
+    equal_int64(name, to_int64(got), to_int64(want))
+}
+
+fn equal_uint64(name: string, got: uint64, want: uint64) -> (int64, int64, string) {
+    case got == want of {
+        true -> pass(name);
+        false -> fail(name, got_want(text_uint64(got), text_uint64(want)))
+    }
+}
+
+fn equal_uint8(name: string, got: uint8, want: uint8) -> (int64, int64, string) {
+    equal_uint64(name, to_uint64(got), to_uint64(want))
+}
+
+fn equal_uint16(name: string, got: uint16, want: uint16) -> (int64, int64, string) {
+    equal_uint64(name, to_uint64(got), to_uint64(want))
+}
+
+fn equal_uint32(name: string, got: uint32, want: uint32) -> (int64, int64, string) {
+    equal_uint64(name, to_uint64(got), to_uint64(want))
+}
+
+fn abs_float64(x: float64) -> float64 {
+    case x < 0.0 of {
+        true -> 0.0 - x;
+        false -> x
+    }
+}
+
+// got and want are within tolerance of each other. NaN equals only NaN; an infinity equals only
+// the same infinity.
+fn close_float64(got: float64, want: float64, tolerance: float64) -> boolean {
+    case got != got or want != want of {
+        true -> got != got and want != want;
+        false -> got == want or (finite(got) and finite(want) and abs_float64(got - want) <= tolerance)
+    }
+}
+
+fn equal_float64(name: string, got: float64, want: float64, tolerance: float64) -> (int64, int64, string) {
+    case close_float64(got, want, tolerance) of {
+        true -> pass(name);
+        false -> fail(name, float_reason(got, want, tolerance))
+    }
+}
+
+fn float_reason(got: float64, want: float64, tolerance: float64) -> string {
+    base: string <- got_want(text_float64(got), text_float64(want));
+    diff: string <- concat(" (difference ", text_float64(abs_float64(got - want)));
+    concat(concat(concat(base, diff), concat(", tolerance ", text_float64(tolerance))), ")")
+}
+
+fn equal_float32(name: string, got: float32, want: float32, tolerance: float32) -> (int64, int64, string) {
+    equal_float64(name, float32_to_float64(got), float32_to_float64(want), float32_to_float64(tolerance))
+}
+
+fn equal_boolean(name: string, got: boolean, want: boolean) -> (int64, int64, string) {
+    case got == want of {
+        true -> pass(name);
+        false -> fail(name, got_want(text_boolean(got), text_boolean(want)))
+    }
+}
+
+fn equal_char(name: string, got: char, want: char) -> (int64, int64, string) {
+    case char_code(got) == char_code(want) of {
+        true -> pass(name);
+        false -> fail(name, got_want(text_char(got), text_char(want)))
+    }
+}
+
+fn equal_atom(name: string, got: atom, want: atom) -> (int64, int64, string) {
+    case got == want of {
+        true -> pass(name);
+        false -> fail(name, got_want(text_atom(got), text_atom(want)))
+    }
+}
+
+fn equal_string(name: string, got: string, want: string) -> (int64, int64, string) {
+    case got == want of {
+        true -> pass(name);
+        false -> fail(name, got_want(text_string(got), text_string(want)))
+    }
+}
+
+fn not_equal_reason(got: string) -> string {
+    concat(concat("got ", got), ", want any other value")
+}
+
+fn not_equal_int64(name: string, got: int64, other: int64) -> (int64, int64, string) {
+    case got == other of {
+        true -> fail(name, not_equal_reason(text_int64(got)));
+        false -> pass(name)
+    }
+}
+
+fn not_equal_uint64(name: string, got: uint64, other: uint64) -> (int64, int64, string) {
+    case got == other of {
+        true -> fail(name, not_equal_reason(text_uint64(got)));
+        false -> pass(name)
+    }
+}
+
+fn not_equal_char(name: string, got: char, other: char) -> (int64, int64, string) {
+    case char_code(got) == char_code(other) of {
+        true -> fail(name, not_equal_reason(text_char(got)));
+        false -> pass(name)
+    }
+}
+
+fn not_equal_atom(name: string, got: atom, other: atom) -> (int64, int64, string) {
+    case got == other of {
+        true -> fail(name, not_equal_reason(text_atom(got)));
+        false -> pass(name)
+    }
+}
+
+fn not_equal_string(name: string, got: string, other: string) -> (int64, int64, string) {
+    case got == other of {
+        true -> fail(name, not_equal_reason(text_string(got)));
+        false -> pass(name)
+    }
+}
+
+// ================================================================================================
+// Ordering
+// ================================================================================================
+
+// "got <got>, want <relation> <bound>"
+fn order_reason(got: string, relation: string, bound: string) -> string {
+    concat(concat(concat(concat(concat("got ", got), ", want "), relation), " "), bound)
+}
+
+fn range_reason(got: string, lo: string, hi: string) -> string {
+    concat(concat(concat(concat(concat(concat("got ", got), ", want "), lo), " to "), hi), " (inclusive)")
+}
+
+fn less_int64(name: string, got: int64, bound: int64) -> (int64, int64, string) {
+    check(name, got < bound, order_reason(text_int64(got), "<", text_int64(bound)))
+}
+
+fn at_most_int64(name: string, got: int64, bound: int64) -> (int64, int64, string) {
+    check(name, got <= bound, order_reason(text_int64(got), "<=", text_int64(bound)))
+}
+
+fn greater_int64(name: string, got: int64, bound: int64) -> (int64, int64, string) {
+    check(name, got > bound, order_reason(text_int64(got), ">", text_int64(bound)))
+}
+
+fn at_least_int64(name: string, got: int64, bound: int64) -> (int64, int64, string) {
+    check(name, got >= bound, order_reason(text_int64(got), ">=", text_int64(bound)))
+}
+
+fn between_int64(name: string, got: int64, lo: int64, hi: int64) -> (int64, int64, string) {
+    check(name, got >= lo and got <= hi, range_reason(text_int64(got), text_int64(lo), text_int64(hi)))
+}
+
+fn less_uint64(name: string, got: uint64, bound: uint64) -> (int64, int64, string) {
+    check(name, got < bound, order_reason(text_uint64(got), "<", text_uint64(bound)))
+}
+
+fn at_most_uint64(name: string, got: uint64, bound: uint64) -> (int64, int64, string) {
+    check(name, got <= bound, order_reason(text_uint64(got), "<=", text_uint64(bound)))
+}
+
+fn greater_uint64(name: string, got: uint64, bound: uint64) -> (int64, int64, string) {
+    check(name, got > bound, order_reason(text_uint64(got), ">", text_uint64(bound)))
+}
+
+fn at_least_uint64(name: string, got: uint64, bound: uint64) -> (int64, int64, string) {
+    check(name, got >= bound, order_reason(text_uint64(got), ">=", text_uint64(bound)))
+}
+
+fn between_uint64(name: string, got: uint64, lo: uint64, hi: uint64) -> (int64, int64, string) {
+    check(name, got >= lo and got <= hi, range_reason(text_uint64(got), text_uint64(lo), text_uint64(hi)))
+}
+
+fn less_float64(name: string, got: float64, bound: float64) -> (int64, int64, string) {
+    check(name, got < bound, order_reason(text_float64(got), "<", text_float64(bound)))
+}
+
+fn at_most_float64(name: string, got: float64, bound: float64) -> (int64, int64, string) {
+    check(name, got <= bound, order_reason(text_float64(got), "<=", text_float64(bound)))
+}
+
+fn greater_float64(name: string, got: float64, bound: float64) -> (int64, int64, string) {
+    check(name, got > bound, order_reason(text_float64(got), ">", text_float64(bound)))
+}
+
+fn at_least_float64(name: string, got: float64, bound: float64) -> (int64, int64, string) {
+    check(name, got >= bound, order_reason(text_float64(got), ">=", text_float64(bound)))
+}
+
+fn between_float64(name: string, got: float64, lo: float64, hi: float64) -> (int64, int64, string) {
+    check(name, got >= lo and got <= hi, range_reason(text_float64(got), text_float64(lo), text_float64(hi)))
+}
+
+// ================================================================================================
+// Floating point
+// ================================================================================================
+
+fn is_nan_float64(name: string, got: float64) -> (int64, int64, string) {
+    check(name, got != got, concat(concat("got ", text_float64(got)), ", want nan"))
+}
+
+fn is_finite_float64(name: string, got: float64) -> (int64, int64, string) {
+    check(name, finite(got), concat(concat("got ", text_float64(got)), ", want a finite number"))
+}
+
+fn finite(x: float64) -> boolean {
+    x == x and abs_float64(x) <= 1.7976931348623157e308
+}
+
+// ================================================================================================
+// Strings
+// ================================================================================================
+
+fn has_prefix(name: string, got: string, prefix: string) -> (int64, int64, string) {
+    check(name, starts_with(got, prefix), concat(concat(concat("got ", text_string(got)), ", want it to start with "), text_string(prefix)))
+}
+
+fn has_suffix(name: string, got: string, suffix: string) -> (int64, int64, string) {
+    check(name, ends_with(got, suffix), concat(concat(concat("got ", text_string(got)), ", want it to end with "), text_string(suffix)))
+}
+
+fn has_substring(name: string, got: string, part: string) -> (int64, int64, string) {
+    check(name, contains(got, part), concat(concat(concat("got ", text_string(got)), ", want it to contain "), text_string(part)))
+}
+
+fn lacks_substring(name: string, got: string, part: string) -> (int64, int64, string) {
+    check(name, not contains(got, part), concat(concat(concat("got ", text_string(got)), ", want it not to contain "), text_string(part)))
+}
+
+// ================================================================================================
+// Lists
+//
+// Each compares element by element. A failure shows both lists (up to 8 elements each) and the
+// index of the first difference, or the two lengths when one list is a prefix of the other.
+// ================================================================================================
+
+fn list_reason(got: string, want: string, index: int64, got_count: int64, want_count: int64) -> string {
+    base: string <- got_want(got, want);
+    case index < got_count and index < want_count of {
+        true -> concat(concat(concat(base, " (first difference at index "), text_int64(index)), ")");
+        false -> concat(concat(concat(concat(concat(base, " (got "), text_int64(got_count)), " elements, want "), text_int64(want_count)), ")")
+    }
+}
+
+// Joins the texts of the first 8 elements of a list as "[a, b, c]" (", ..." when there are more).
+fn bracket(body: string) -> string {
+    concat(concat("[", body), "]")
+}
+
+fn joined(acc: string, item: string, index: int64) -> string {
+    case index == 0 of {
+        true -> item;
+        false -> case index == 8 of {
+            true -> concat(acc, ", ...");
+            false -> case index > 8 of {
+                true -> acc;
+                false -> concat(concat(acc, ", "), item)
+            }
+        }
+    }
+}
+
+// -- int64 --
+
+fn count_int64(xs: List[int64, mem(normal)], acc: int64) -> int64 {
+    case xs of {
+        []: List[int64, mem(normal)] -> acc;
+        [_h: int64, t: List[int64, mem(normal)]] -> count_int64(t, acc + 1)
+    }
+}
+
+fn show_int64(xs: List[int64, mem(normal)], index: int64, acc: string) -> string {
+    case xs of {
+        []: List[int64, mem(normal)] -> bracket(acc);
+        [h: int64, t: List[int64, mem(normal)]] -> show_int64(t, index + 1, joined(acc, text_int64(h), index))
+    }
+}
+
+// The index of the first element where the lists differ, or the shorter length when one is a
+// prefix of the other, or -1 when they are equal.
+fn diff_int64(a: List[int64, mem(normal)], b: List[int64, mem(normal)], index: int64) -> int64 {
+    case a of {
+        []: List[int64, mem(normal)] -> case b of {
+            []: List[int64, mem(normal)] -> 0 - 1;
+            [_y: int64, _u: List[int64, mem(normal)]] -> index
+        };
+        [x: int64, t: List[int64, mem(normal)]] -> case b of {
+            []: List[int64, mem(normal)] -> index;
+            [y: int64, u: List[int64, mem(normal)]] -> case x == y of {
+                true -> diff_int64(t, u, index + 1);
+                false -> index
+            }
+        }
+    }
+}
+
+fn equal_list_int64(name: string, got: List[int64, mem(normal)], want: List[int64, mem(normal)]) -> (int64, int64, string) {
+    index: int64 <- diff_int64(got, want, 0);
+    case index < 0 of {
+        true -> pass(name);
+        false -> fail(name, list_reason(show_int64(got, 0, ""), show_int64(want, 0, ""), index, count_int64(got, 0), count_int64(want, 0)))
+    }
+}
+
+// -- float64 --
+
+fn count_float64(xs: List[float64, mem(normal)], acc: int64) -> int64 {
+    case xs of {
+        []: List[float64, mem(normal)] -> acc;
+        [_h: float64, t: List[float64, mem(normal)]] -> count_float64(t, acc + 1)
+    }
+}
+
+fn show_float64(xs: List[float64, mem(normal)], index: int64, acc: string) -> string {
+    case xs of {
+        []: List[float64, mem(normal)] -> bracket(acc);
+        [h: float64, t: List[float64, mem(normal)]] -> show_float64(t, index + 1, joined(acc, text_float64(h), index))
+    }
+}
+
+fn diff_float64(a: List[float64, mem(normal)], b: List[float64, mem(normal)], tolerance: float64, index: int64) -> int64 {
+    case a of {
+        []: List[float64, mem(normal)] -> case b of {
+            []: List[float64, mem(normal)] -> 0 - 1;
+            [_y: float64, _u: List[float64, mem(normal)]] -> index
+        };
+        [x: float64, t: List[float64, mem(normal)]] -> case b of {
+            []: List[float64, mem(normal)] -> index;
+            [y: float64, u: List[float64, mem(normal)]] -> case close_float64(x, y, tolerance) of {
+                true -> diff_float64(t, u, tolerance, index + 1);
+                false -> index
+            }
+        }
+    }
+}
+
+fn equal_list_float64(name: string, got: List[float64, mem(normal)], want: List[float64, mem(normal)], tolerance: float64) -> (int64, int64, string) {
+    index: int64 <- diff_float64(got, want, tolerance, 0);
+    case index < 0 of {
+        true -> pass(name);
+        false -> fail(name, list_reason(show_float64(got, 0, ""), show_float64(want, 0, ""), index, count_float64(got, 0), count_float64(want, 0)))
+    }
+}
+
+// -- boolean --
+
+fn count_boolean(xs: List[boolean, mem(normal)], acc: int64) -> int64 {
+    case xs of {
+        []: List[boolean, mem(normal)] -> acc;
+        [_h: boolean, t: List[boolean, mem(normal)]] -> count_boolean(t, acc + 1)
+    }
+}
+
+fn show_boolean(xs: List[boolean, mem(normal)], index: int64, acc: string) -> string {
+    case xs of {
+        []: List[boolean, mem(normal)] -> bracket(acc);
+        [h: boolean, t: List[boolean, mem(normal)]] -> show_boolean(t, index + 1, joined(acc, text_boolean(h), index))
+    }
+}
+
+fn diff_boolean(a: List[boolean, mem(normal)], b: List[boolean, mem(normal)], index: int64) -> int64 {
+    case a of {
+        []: List[boolean, mem(normal)] -> case b of {
+            []: List[boolean, mem(normal)] -> 0 - 1;
+            [_y: boolean, _u: List[boolean, mem(normal)]] -> index
+        };
+        [x: boolean, t: List[boolean, mem(normal)]] -> case b of {
+            []: List[boolean, mem(normal)] -> index;
+            [y: boolean, u: List[boolean, mem(normal)]] -> case x == y of {
+                true -> diff_boolean(t, u, index + 1);
+                false -> index
+            }
+        }
+    }
+}
+
+fn equal_list_boolean(name: string, got: List[boolean, mem(normal)], want: List[boolean, mem(normal)]) -> (int64, int64, string) {
+    index: int64 <- diff_boolean(got, want, 0);
+    case index < 0 of {
+        true -> pass(name);
+        false -> fail(name, list_reason(show_boolean(got, 0, ""), show_boolean(want, 0, ""), index, count_boolean(got, 0), count_boolean(want, 0)))
+    }
+}
+
+// -- atom --
+
+fn count_atom(xs: List[atom, mem(normal)], acc: int64) -> int64 {
+    case xs of {
+        []: List[atom, mem(normal)] -> acc;
+        [_h: atom, t: List[atom, mem(normal)]] -> count_atom(t, acc + 1)
+    }
+}
+
+fn show_atom(xs: List[atom, mem(normal)], index: int64, acc: string) -> string {
+    case xs of {
+        []: List[atom, mem(normal)] -> bracket(acc);
+        [h: atom, t: List[atom, mem(normal)]] -> show_atom(t, index + 1, joined(acc, text_atom(h), index))
+    }
+}
+
+fn diff_atom(a: List[atom, mem(normal)], b: List[atom, mem(normal)], index: int64) -> int64 {
+    case a of {
+        []: List[atom, mem(normal)] -> case b of {
+            []: List[atom, mem(normal)] -> 0 - 1;
+            [_y: atom, _u: List[atom, mem(normal)]] -> index
+        };
+        [x: atom, t: List[atom, mem(normal)]] -> case b of {
+            []: List[atom, mem(normal)] -> index;
+            [y: atom, u: List[atom, mem(normal)]] -> case x == y of {
+                true -> diff_atom(t, u, index + 1);
+                false -> index
+            }
+        }
+    }
+}
+
+fn equal_list_atom(name: string, got: List[atom, mem(normal)], want: List[atom, mem(normal)]) -> (int64, int64, string) {
+    index: int64 <- diff_atom(got, want, 0);
+    case index < 0 of {
+        true -> pass(name);
+        false -> fail(name, list_reason(show_atom(got, 0, ""), show_atom(want, 0, ""), index, count_atom(got, 0), count_atom(want, 0)))
+    }
+}
+
+// -- string --
+
+fn count_string(xs: List[string, mem(normal)], acc: int64) -> int64 {
+    case xs of {
+        []: List[string, mem(normal)] -> acc;
+        [_h: string, t: List[string, mem(normal)]] -> count_string(t, acc + 1)
+    }
+}
+
+fn show_string(xs: List[string, mem(normal)], index: int64, acc: string) -> string {
+    case xs of {
+        []: List[string, mem(normal)] -> bracket(acc);
+        [h: string, t: List[string, mem(normal)]] -> show_string(t, index + 1, joined(acc, text_string(h), index))
+    }
+}
+
+fn diff_string(a: List[string, mem(normal)], b: List[string, mem(normal)], index: int64) -> int64 {
+    case a of {
+        []: List[string, mem(normal)] -> case b of {
+            []: List[string, mem(normal)] -> 0 - 1;
+            [_y: string, _u: List[string, mem(normal)]] -> index
+        };
+        [x: string, t: List[string, mem(normal)]] -> case b of {
+            []: List[string, mem(normal)] -> index;
+            [y: string, u: List[string, mem(normal)]] -> case x == y of {
+                true -> diff_string(t, u, index + 1);
+                false -> index
+            }
+        }
+    }
+}
+
+fn equal_list_string(name: string, got: List[string, mem(normal)], want: List[string, mem(normal)]) -> (int64, int64, string) {
+    index: int64 <- diff_string(got, want, 0);
+    case index < 0 of {
+        true -> pass(name);
+        false -> fail(name, list_reason(show_string(got, 0, ""), show_string(want, 0, ""), index, count_string(got, 0), count_string(want, 0)))
+    }
+}
+
+// ================================================================================================
+// Fallible (boolean, value) pairs
+//
+// A function that can fail returns (true, value), or (false, _) when it refuses (fail soft).
+// ok_* passes when the pair is (true, want); refused_* passes when its first field is false.
+// ================================================================================================
+
+fn pair_text(ok: boolean, value: string) -> string {
+    concat(concat(concat(concat("(", text_boolean(ok)), ", "), value), ")")
+}
+
+fn ok_int64(name: string, got: (boolean, int64), want: int64) -> (int64, int64, string) {
+    (ok: boolean, value: int64) <- got;
+    check(name, ok and value == want, got_want(pair_text(ok, text_int64(value)), pair_text(true, text_int64(want))))
+}
+
+fn ok_float64(name: string, got: (boolean, float64), want: float64, tolerance: float64) -> (int64, int64, string) {
+    (ok: boolean, _value: float64) <- got;
+    ok_float64_value(name, ok, pair_float64(got), want, tolerance)
+}
+
+fn ok_float64_value(name: string, ok: boolean, value: float64, want: float64, tolerance: float64) -> (int64, int64, string) {
+    check(name, ok and close_float64(value, want, tolerance), got_want(pair_text(ok, text_float64(value)), pair_text(true, text_float64(want))))
+}
+
+// The float64 of a pair. Compiler 999888 can pass a float64 taken apart from a tuple onward
+// with the wrong value, so floats leave tuples only through functions like this one (§11).
+fn pair_float64(pair: (boolean, float64)) -> float64 {
+    (_ok: boolean, value: float64) <- pair;
+    value
+}
+
+fn ok_string(name: string, got: (boolean, string), want: string) -> (int64, int64, string) {
+    (ok: boolean, value: string) <- got;
+    check(name, ok and value == want, got_want(pair_text(ok, text_string(value)), pair_text(true, text_string(want))))
+}
+
+fn refused_reason(got: string) -> string {
+    concat(concat("got ", got), ", want a refusal (false, _)")
+}
+
+fn refused_int64(name: string, got: (boolean, int64)) -> (int64, int64, string) {
+    (ok: boolean, value: int64) <- got;
+    check(name, not ok, refused_reason(pair_text(ok, text_int64(value))))
+}
+
+fn refused_float64(name: string, got: (boolean, float64)) -> (int64, int64, string) {
+    (ok: boolean, _value: float64) <- got;
+    check(name, not ok, refused_reason(pair_text(ok, text_float64(pair_float64(got)))))
+}
+
+fn refused_string(name: string, got: (boolean, string)) -> (int64, int64, string) {
+    (ok: boolean, value: string) <- got;
+    check(name, not ok, refused_reason(pair_text(ok, text_string(value))))
+}
+
+// ================================================================================================
+// Text of values
+//
+// Silica has no int_to_string yet (Silica §22, implementation status), and print_float64 does
+// not print infinities, so the library formats every value itself, as pure string code.
+// ================================================================================================
+
+fn digit_text(d: int64) -> string {
+    substring("0123456789", d, d + 1)
+}
+
+// The decimal digits of n.
+fn text_uint64(n: uint64) -> string {
+    ten: uint64 <- to_uint64(10);
+    last: string <- digit_text(to_int64(n % ten));
+    case n < ten of {
+        true -> last;
+        false -> concat(text_uint64(n / ten), last)
+    }
+}
+
+// The decimal digits of n, with a leading "-" when negative. The smallest int64 is exact.
+fn text_int64(n: int64) -> string {
+    case n < 0 of {
+        true -> concat("-", text_uint64(to_uint64(0 - n)));
+        false -> text_uint64(to_uint64(n))
+    }
+}
+
+fn text_boolean(b: boolean) -> string {
+    case b of {
+        true -> "true";
+        false -> "false"
+    }
+}
+
+// ":name"
+fn text_atom(a: atom) -> string {
+    concat(":", atom_name(a))
+}
+
+fn hex_digits(n: int64, width: int64) -> string {
+    last: string <- substring("0123456789ABCDEF", n % 16, (n % 16) + 1);
+    case n < 16 and width <= 1 of {
+        true -> last;
+        false -> concat(hex_digits(n / 16, width - 1), last)
+    }
+}
+
+// 'A' for printable ASCII (with \' \\ \n \t \r escapes); U+00E9 for anything else.
+fn text_char(c: char) -> string {
+    code: int64 <- char_code(c);
+    case code >= 32 and code <= 126 of {
+        true -> {
+            one: string <- substring(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", code - 32, code - 31);
+            shown: string <- case one == "'" or one == "\\" of {
+                true -> concat("\\", one);
+                false -> one
+            };
+            concat(concat("'", shown), "'")
+        };
+        false -> case code == 10 or code == 9 or code == 13 of {
+            true -> concat(concat("'", escape_one(char_text_control(code))), "'");
+            false -> concat("U+", hex_digits(code, 4))
+        }
+    }
+}
+
+fn char_text_control(code: int64) -> string {
+    case code == 10 of {
+        true -> "\n";
+        false -> case code == 9 of {
+            true -> "\t";
+            false -> "\r"
+        }
+    }
+}
+
+// The longest string text_string shows in full; longer ones are cut and end in "...".
+fn shown_chars() -> int64 {
+    200
+}
+
+// s in double quotes, with \" \\ \n \t \r escaped, cut after 200 characters.
+fn text_string(s: string) -> string {
+    size: int64 <- length_chars(s);
+    case size > shown_chars() of {
+        true -> concat(concat("\"", escape_from(s, 0, shown_chars(), "")), "\"...");
+        false -> concat(concat("\"", escape_from(s, 0, size, "")), "\"")
+    }
+}
+
+// s with its line breaks written as \n and \r.
+fn one_line(s: string) -> string {
+    case contains(s, "\n") or contains(s, "\r") of {
+        true -> one_line_from(s, 0, length_chars(s), "");
+        false -> s
+    }
+}
+
+fn one_line_from(s: string, i: int64, size: int64, acc: string) -> string {
+    case i >= size of {
+        true -> acc;
+        false -> one_line_from(s, i + 1, size, concat(acc, line_break_escaped(substring(s, i, i + 1))))
+    }
+}
+
+fn line_break_escaped(c: string) -> string {
+    case c == "\n" of {
+        true -> "\\n";
+        false -> case c == "\r" of {
+            true -> "\\r";
+            false -> c
+        }
+    }
+}
+
+fn escape_from(s: string, i: int64, size: int64, acc: string) -> string {
+    case i >= size of {
+        true -> acc;
+        false -> escape_from(s, i + 1, size, concat(acc, escape_one(substring(s, i, i + 1))))
+    }
+}
+
+fn escape_one(c: string) -> string {
+    case c == "\"" of {
+        true -> "\\\"";
+        false -> case c == "\\" of {
+            true -> "\\\\";
+            false -> case c == "\n" of {
+                true -> "\\n";
+                false -> case c == "\t" of {
+                    true -> "\\t";
+                    false -> case c == "\r" of {
+                        true -> "\\r";
+                        false -> c
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -- float64 --
+//
+// Up to 15 significant digits, rounded, trailing zeros dropped: 0.1, 2.5, 100.0, 1.0e-7,
+// 6.02214076e23, nan, inf, -inf. Numbers from 1.0e-5 up to 1.0e15 are written without an exponent.
+
+fn text_float64(x: float64) -> string {
+    case x != x of {
+        true -> "nan";
+        false -> case x == 0.0 of {
+            true -> case float64_bits(x) < 0 of {
+                true -> "-0.0";
+                false -> "0.0"
+            };
+            false -> case x < 0.0 of {
+                true -> concat("-", positive_text(0.0 - x));
+                false -> positive_text(x)
+            }
+        }
+    }
+}
+
+fn positive_text(x: float64) -> string {
+    case x > 1.7976931348623157e308 of {
+        true -> "inf";
+        false -> rounded_text(scale_down(x, 0))
+    }
+}
+
+// m * 10^e, 1 <= m < 10, rounded to 15 significant digits and written out.
+fn rounded_text(scaled: (float64, int64)) -> string {
+    rounding: float64 <- 5.0e-15;
+    case scaled_mantissa(scaled) + rounding >= 10.0 of {
+        true -> digits_text((scaled_mantissa(scaled) + rounding) / 10.0, scaled_exponent(scaled) + 1);
+        false -> digits_text(scaled_mantissa(scaled) + rounding, scaled_exponent(scaled))
+    }
+}
+
+fn scaled_mantissa(scaled: (float64, int64)) -> float64 {
+    (m: float64, _e: int64) <- scaled;
+    m
+}
+
+fn scaled_exponent(scaled: (float64, int64)) -> int64 {
+    (_m: float64, e: int64) <- scaled;
+    e
+}
+
+fn digits_text(m: float64, e: int64) -> string {
+    place(trim_zeros(text_int64(mantissa_digits(m, 15, 0))), e)
+}
+
+// x = m * 10^e with 1 <= m < 10. Large steps first, to keep the rounding error small.
+fn scale_down(x: float64, e: int64) -> (float64, int64) {
+    case x >= 1.0e100 of {
+        true -> scale_down(x / 1.0e100, e + 100);
+        false -> case x >= 1.0e10 of {
+            true -> scale_down(x / 1.0e10, e + 10);
+            false -> case x >= 10.0 of {
+                true -> scale_down(x / 10.0, e + 1);
+                false -> scale_up(x, e)
+            }
+        }
+    }
+}
+
+fn scale_up(x: float64, e: int64) -> (float64, int64) {
+    case x < 1.0e-100 of {
+        true -> scale_up(x * 1.0e100, e - 100);
+        false -> case x < 1.0e-10 of {
+            true -> scale_up(x * 1.0e10, e - 10);
+            false -> case x < 1.0 of {
+                true -> scale_up(x * 10.0, e - 1);
+                false -> (x, e)
+            }
+        }
+    }
+}
+
+// The leading digit d of m (0 <= m < 10), and (m - d) * 10: the rest, shifted up one digit.
+fn digit_step(m: float64) -> (int64, float64) {
+    case m >= 5.0 of {
+        true -> case m >= 7.0 of {
+            true -> case m >= 8.0 of {
+                true -> case m >= 9.0 of {
+                    true -> (9, (m - 9.0) * 10.0);
+                    false -> (8, (m - 8.0) * 10.0)
+                };
+                false -> (7, (m - 7.0) * 10.0)
+            };
+            false -> case m >= 6.0 of {
+                true -> (6, (m - 6.0) * 10.0);
+                false -> (5, (m - 5.0) * 10.0)
+            }
+        };
+        false -> case m >= 2.0 of {
+            true -> case m >= 3.0 of {
+                true -> case m >= 4.0 of {
+                    true -> (4, (m - 4.0) * 10.0);
+                    false -> (3, (m - 3.0) * 10.0)
+                };
+                false -> (2, (m - 2.0) * 10.0)
+            };
+            false -> case m >= 1.0 of {
+                true -> (1, (m - 1.0) * 10.0);
+                false -> (0, (m - 0.0) * 10.0)
+            }
+        }
+    }
+}
+
+// The first `count` digits of m (1 <= m < 10), as one integer.
+fn mantissa_digits(m: float64, count: int64, acc: int64) -> int64 {
+    case count <= 0 of {
+        true -> acc;
+        false -> mantissa_digits(step_rest(digit_step(m)), count - 1, acc * 10 + step_digit(digit_step(m)))
+    }
+}
+
+fn step_digit(step: (int64, float64)) -> int64 {
+    (d: int64, _rest: float64) <- step;
+    d
+}
+
+fn step_rest(step: (int64, float64)) -> float64 {
+    (_d: int64, rest: float64) <- step;
+    rest
+}
+
+// digits without its trailing zeros (at least one digit is kept).
+fn trim_zeros(digits: string) -> string {
+    size: int64 <- length_chars(digits);
+    case size > 1 and ends_with(digits, "0") of {
+        true -> trim_zeros(substring(digits, 0, size - 1));
+        false -> digits
+    }
+}
+
+fn zeros(n: int64, acc: string) -> string {
+    case n <= 0 of {
+        true -> acc;
+        false -> zeros(n - 1, concat(acc, "0"))
+    }
+}
+
+// The decimal point placed in digits d1 d2 d3 ..., which stand for d1.d2d3... * 10^e.
+fn place(digits: string, e: int64) -> string {
+    size: int64 <- length_chars(digits);
+    case e >= 0 and e < 15 of {
+        true -> case size > e + 1 of {
+            true -> concat(concat(substring(digits, 0, e + 1), "."), substring(digits, e + 1, size));
+            false -> concat(zeros(e + 1 - size, digits), ".0")
+        };
+        false -> case e < 0 and e >= 0 - 5 of {
+            true -> concat(zeros(0 - e - 1, "0."), digits);
+            false -> {
+                head: string <- substring(digits, 0, 1);
+                rest: string <- case size > 1 of {
+                    true -> substring(digits, 1, size);
+                    false -> "0"
+                };
+                concat(concat(concat(concat(head, "."), rest), "e"), text_int64(e))
+            }
+        }
+    }
+}

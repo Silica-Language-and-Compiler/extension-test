@@ -1,0 +1,352 @@
+// Tests for test, written with test itself. `silica test src` runs every *_test.silica under
+// src/; a test passes when its main returns :ok.
+//
+// Every check is tried on a case that must pass and on one that must fail, and the failure's
+// line is compared exactly, so a change to a message is a deliberate change (SPEC.md §4).
+
+use test;
+
+// r is exactly one passed check.
+fn passes(name: string, r: (int64, int64, string)) -> (int64, int64, string) {
+    test@check(name, test@passed(r) == 1 and test@failed(r) == 0, concat("want one pass, got failures ", test@failures(r)))
+}
+
+// r is exactly one failed check, whose line is `line` (without its "\n").
+fn fails(name: string, r: (int64, int64, string), line: string) -> (int64, int64, string) {
+    case test@passed(r) == 0 and test@failed(r) == 1 of {
+        true -> test@equal_string(name, test@failures(r), concat(line, "\n"));
+        false -> test@fail(name, "want one failure")
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+
+fn results() -> (int64, int64, string) {
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            passes("pass", test@pass("p")),
+            fails("fail", test@fail("f", "it broke"), "f: it broke"),
+            fails("fail keeps one line", test@fail("a\nb", "say \"hi\"\r\n"), "a\\nb: say \"hi\"\\r\\n"),
+            passes("check true", test@check("c", true, "unused")),
+            fails("check false", test@check("c", false, "detail here"), "c: detail here"),
+            passes("is_true", test@is_true("t", true)),
+            fails("is_true false", test@is_true("t", false), "t: got false, want true"),
+            passes("is_false", test@is_false("f", false)),
+            fails("is_false true", test@is_false("f", true), "f: got true, want false")
+        ]
+    produces
+        pure test@group("results", checks)
+    end
+}
+
+fn combining() -> (int64, int64, string) {
+    sequence proc[mem(normal)]
+        inner: List[(int64, int64, string), mem(normal)] <- [
+            test@pass("a"),
+            test@fail("b", "x"),
+            test@pass("c"),
+            test@fail("d", "y")
+        ];
+        none: List[(int64, int64, string), mem(normal)] <- [];
+        sum: (int64, int64, string) <- test@all(inner);
+        grouped: (int64, int64, string) <- test@group("g", inner);
+        nested_in: List[(int64, int64, string), mem(normal)] <- [grouped, test@fail("e", "z")];
+        nested: (int64, int64, string) <- test@group("outer", nested_in);
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            test@equal_int64("all passed", test@passed(sum), 2),
+            test@equal_int64("all failed", test@failed(sum), 2),
+            test@equal_string("all keeps order", test@failures(sum), "b: x\nd: y\n"),
+            test@is_false("all succeeded", test@succeeded(sum)),
+            test@equal_int64("all of none passed", test@passed(test@all(none)), 0),
+            test@is_true("all of none succeeded", test@succeeded(test@all(none))),
+            test@equal_int64("group passed", test@passed(grouped), 2),
+            test@equal_int64("group failed", test@failed(grouped), 2),
+            test@equal_string("group prefixes", test@failures(grouped), "g / b: x\ng / d: y\n"),
+            test@equal_string("nested groups", test@failures(nested), "outer / g / b: x\nouter / g / d: y\nouter / e: z\n"),
+            test@equal_int64("nested counts", test@failed(nested), 3),
+            test@is_true("succeeded", test@succeeded(test@pass("p"))),
+            test@equal_atom("report empty", test@report("report self-check, empty on purpose", none), :fail),
+            test@equal_atom("report failure", test@report("report self-check, failing on purpose", inner), :fail)
+        ];
+        good: List[(int64, int64, string), mem(normal)] <- [test@pass("a"), test@pass("b")];
+        last: List[(int64, int64, string), mem(normal)] <- [
+            test@group("combining", checks),
+            test@equal_atom("combining / report ok", test@report("report self-check, passing", good), :ok)
+        ]
+    produces
+        pure test@all(last)
+    end
+}
+
+fn equality() -> (int64, int64, string) {
+    big: uint64 <- to_uint64(0 - 1);
+    smallest: int64 <- 0 - 9223372036854775807 - 1;
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            passes("int64", test@equal_int64("n", 42, 42)),
+            fails("int64 differs", test@equal_int64("n", 0 - 7, 7), "n: got -7, want 7"),
+            fails("int64 extremes", test@equal_int64("n", smallest, 9223372036854775807), "n: got -9223372036854775808, want 9223372036854775807"),
+            passes("int8", test@equal_int8("n", to_int8(5), to_int8(5))),
+            fails("int8 differs", test@equal_int8("n", to_int8(0 - 128), to_int8(127)), "n: got -128, want 127"),
+            passes("int16", test@equal_int16("n", to_int16(300), to_int16(300))),
+            fails("int16 differs", test@equal_int16("n", to_int16(1), to_int16(2)), "n: got 1, want 2"),
+            passes("int32", test@equal_int32("n", to_int32(70000), to_int32(70000))),
+            fails("int32 differs", test@equal_int32("n", to_int32(0 - 1), to_int32(1)), "n: got -1, want 1"),
+            passes("uint64", test@equal_uint64("n", big, big)),
+            fails("uint64 differs", test@equal_uint64("n", big, to_uint64(0)), "n: got 18446744073709551615, want 0"),
+            passes("uint8", test@equal_uint8("n", to_uint8(255), to_uint8(255))),
+            fails("uint8 differs", test@equal_uint8("n", to_uint8(255), to_uint8(0)), "n: got 255, want 0"),
+            passes("uint16", test@equal_uint16("n", to_uint16(65535), to_uint16(65535))),
+            fails("uint16 differs", test@equal_uint16("n", to_uint16(1), to_uint16(2)), "n: got 1, want 2"),
+            passes("uint32", test@equal_uint32("n", to_uint32(4000000000), to_uint32(4000000000))),
+            fails("uint32 differs", test@equal_uint32("n", to_uint32(4000000000), to_uint32(3)), "n: got 4000000000, want 3"),
+            passes("boolean", test@equal_boolean("b", true, true)),
+            fails("boolean differs", test@equal_boolean("b", true, false), "b: got true, want false"),
+            passes("char", test@equal_char("c", 'x', 'x')),
+            fails("char differs", test@equal_char("c", 'x', 'y'), "c: got 'x', want 'y'"),
+            fails("char escapes", test@equal_char("c", '\'', '\n'), "c: got '\\'', want '\\n'"),
+            fails("char not ascii", test@equal_char("c", char_of_code(233), char_of_code(128512)), "c: got U+00E9, want U+1F600"),
+            passes("atom", test@equal_atom("a", :ok, :ok)),
+            fails("atom differs", test@equal_atom("a", :ok, :error), "a: got :ok, want :error"),
+            passes("string", test@equal_string("s", "abc", "abc")),
+            passes("string empty", test@equal_string("s", "", "")),
+            fails("string differs", test@equal_string("s", "abc", "abd"), "s: got \"abc\", want \"abd\""),
+            fails("string escapes", test@equal_string("s", "a\"b", "line\n"), "s: got \"a\\\"b\", want \"line\\n\""),
+            passes("not_equal_int64", test@not_equal_int64("n", 1, 2)),
+            fails("not_equal_int64 same", test@not_equal_int64("n", 3, 3), "n: got 3, want any other value"),
+            passes("not_equal_uint64", test@not_equal_uint64("n", to_uint64(1), to_uint64(2))),
+            fails("not_equal_uint64 same", test@not_equal_uint64("n", to_uint64(9), to_uint64(9)), "n: got 9, want any other value"),
+            passes("not_equal_char", test@not_equal_char("c", 'a', 'b')),
+            fails("not_equal_char same", test@not_equal_char("c", 'a', 'a'), "c: got 'a', want any other value"),
+            passes("not_equal_atom", test@not_equal_atom("a", :x, :y)),
+            fails("not_equal_atom same", test@not_equal_atom("a", :x, :x), "a: got :x, want any other value"),
+            passes("not_equal_string", test@not_equal_string("s", "a", "b")),
+            fails("not_equal_string same", test@not_equal_string("s", "a", "a"), "s: got \"a\", want any other value")
+        ]
+    produces
+        pure test@group("equality", checks)
+    end
+}
+
+fn floats() -> (int64, int64, string) {
+    third: float64 <- 1.0 / 3.0;
+    sum: float64 <- 0.1 + 0.2;
+    inf: float64 <- 1.0 / 0.0;
+    ninf: float64 <- 0.0 - inf;
+    nan: float64 <- 0.0 / 0.0;
+    zero: float64 <- 0.0;
+    tiny: float64 <- 1.0e-9;
+    f: float32 <- float64_to_float32(0.5);
+    g: float32 <- float64_to_float32(0.75);
+    ftol: float32 <- float64_to_float32(0.0);
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            passes("exact", test@equal_float64("x", 2.5, 2.5, zero)),
+            passes("within tolerance", test@equal_float64("x", sum, 0.3, tiny)),
+            fails("outside tolerance", test@equal_float64("x", sum, 0.3, zero), "x: got 0.3, want 0.3 (difference 5.55111512312578e-17, tolerance 0.0)"),
+            fails("differs", test@equal_float64("x", third, 0.5, 0.01), "x: got 0.333333333333333, want 0.5 (difference 0.166666666666667, tolerance 0.01)"),
+            passes("nan equals nan", test@equal_float64("x", nan, nan, zero)),
+            fails("nan is not a number", test@equal_float64("x", nan, 1.0, inf), "x: got nan, want 1.0 (difference nan, tolerance inf)"),
+            passes("inf equals inf", test@equal_float64("x", inf, inf, zero)),
+            fails("inf is not -inf", test@equal_float64("x", inf, ninf, inf), "x: got inf, want -inf (difference inf, tolerance inf)"),
+            passes("float32", test@equal_float32("x", f, f, ftol)),
+            fails("float32 differs", test@equal_float32("x", f, g, ftol), "x: got 0.5, want 0.75 (difference 0.25, tolerance 0.0)"),
+            passes("is_nan", test@is_nan_float64("x", nan)),
+            fails("is_nan number", test@is_nan_float64("x", 1.5), "x: got 1.5, want nan"),
+            passes("is_finite", test@is_finite_float64("x", 1.0e300)),
+            fails("is_finite inf", test@is_finite_float64("x", ninf), "x: got -inf, want a finite number"),
+            fails("is_finite nan", test@is_finite_float64("x", nan), "x: got nan, want a finite number")
+        ]
+    produces
+        pure test@group("floats", checks)
+    end
+}
+
+fn ordering() -> (int64, int64, string) {
+    one: uint64 <- to_uint64(1);
+    five: uint64 <- to_uint64(5);
+    nine: uint64 <- to_uint64(9);
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            passes("less_int64", test@less_int64("n", 1, 2)),
+            fails("less_int64 equal", test@less_int64("n", 2, 2), "n: got 2, want < 2"),
+            passes("at_most_int64", test@at_most_int64("n", 2, 2)),
+            fails("at_most_int64 above", test@at_most_int64("n", 3, 2), "n: got 3, want <= 2"),
+            passes("greater_int64", test@greater_int64("n", 3, 2)),
+            fails("greater_int64 equal", test@greater_int64("n", 2, 2), "n: got 2, want > 2"),
+            passes("at_least_int64", test@at_least_int64("n", 2, 2)),
+            fails("at_least_int64 below", test@at_least_int64("n", 0 - 1, 0), "n: got -1, want >= 0"),
+            passes("between_int64 low end", test@between_int64("n", 1, 1, 9)),
+            passes("between_int64 high end", test@between_int64("n", 9, 1, 9)),
+            fails("between_int64 outside", test@between_int64("n", 10, 1, 9), "n: got 10, want 1 to 9 (inclusive)"),
+            passes("less_uint64", test@less_uint64("n", one, five)),
+            fails("less_uint64 above", test@less_uint64("n", nine, five), "n: got 9, want < 5"),
+            passes("at_most_uint64", test@at_most_uint64("n", five, five)),
+            fails("at_most_uint64 above", test@at_most_uint64("n", nine, five), "n: got 9, want <= 5"),
+            passes("greater_uint64", test@greater_uint64("n", nine, five)),
+            fails("greater_uint64 below", test@greater_uint64("n", one, five), "n: got 1, want > 5"),
+            passes("at_least_uint64", test@at_least_uint64("n", five, five)),
+            fails("at_least_uint64 below", test@at_least_uint64("n", one, five), "n: got 1, want >= 5"),
+            passes("between_uint64", test@between_uint64("n", five, one, nine)),
+            fails("between_uint64 outside", test@between_uint64("n", one, five, nine), "n: got 1, want 5 to 9 (inclusive)"),
+            passes("less_float64", test@less_float64("x", 1.5, 2.0)),
+            fails("less_float64 equal", test@less_float64("x", 2.0, 2.0), "x: got 2.0, want < 2.0"),
+            passes("at_most_float64", test@at_most_float64("x", 2.0, 2.0)),
+            fails("at_most_float64 above", test@at_most_float64("x", 2.5, 2.0), "x: got 2.5, want <= 2.0"),
+            passes("greater_float64", test@greater_float64("x", 2.5, 2.0)),
+            fails("greater_float64 below", test@greater_float64("x", 1.5, 2.0), "x: got 1.5, want > 2.0"),
+            passes("at_least_float64", test@at_least_float64("x", 2.0, 2.0)),
+            fails("at_least_float64 below", test@at_least_float64("x", 1.5, 2.0), "x: got 1.5, want >= 2.0"),
+            passes("between_float64", test@between_float64("x", 0.5, 0.0, 1.0)),
+            fails("between_float64 outside", test@between_float64("x", 1.25, 0.0, 1.0), "x: got 1.25, want 0.0 to 1.0 (inclusive)")
+        ]
+    produces
+        pure test@group("ordering", checks)
+    end
+}
+
+fn strings() -> (int64, int64, string) {
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            passes("has_prefix", test@has_prefix("s", "hello world", "hello")),
+            fails("has_prefix missing", test@has_prefix("s", "hello", "world"), "s: got \"hello\", want it to start with \"world\""),
+            passes("has_suffix", test@has_suffix("s", "hello world", "world")),
+            fails("has_suffix missing", test@has_suffix("s", "hello", "help"), "s: got \"hello\", want it to end with \"help\""),
+            passes("has_substring", test@has_substring("s", "hello world", "o w")),
+            fails("has_substring missing", test@has_substring("s", "hello", "xyz"), "s: got \"hello\", want it to contain \"xyz\""),
+            passes("lacks_substring", test@lacks_substring("s", "hello", "xyz")),
+            fails("lacks_substring present", test@lacks_substring("s", "hello", "ell"), "s: got \"hello\", want it not to contain \"ell\"")
+        ]
+    produces
+        pure test@group("strings", checks)
+    end
+}
+
+fn lists() -> (int64, int64, string) {
+    zero: float64 <- 0.0;
+    sequence proc[mem(normal)]
+        i123: List[int64, mem(normal)] <- [1, 2, 3];
+        i124: List[int64, mem(normal)] <- [1, 2, 4];
+        i12: List[int64, mem(normal)] <- [1, 2];
+        i_none: List[int64, mem(normal)] <- [];
+        i_long: List[int64, mem(normal)] <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        i_long2: List[int64, mem(normal)] <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 11];
+        f_a: List[float64, mem(normal)] <- [0.5, 1.5];
+        f_b: List[float64, mem(normal)] <- [0.5, 1.75];
+        b_a: List[boolean, mem(normal)] <- [true, false];
+        b_b: List[boolean, mem(normal)] <- [true, true];
+        a_a: List[atom, mem(normal)] <- [:ok, :error];
+        a_b: List[atom, mem(normal)] <- [:ok];
+        s_a: List[string, mem(normal)] <- ["a", "b"];
+        s_b: List[string, mem(normal)] <- ["a", "c"];
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            passes("int64 equal", test@equal_list_int64("l", i123, i123)),
+            passes("int64 both empty", test@equal_list_int64("l", i_none, i_none)),
+            fails("int64 differs", test@equal_list_int64("l", i123, i124), "l: got [1, 2, 3], want [1, 2, 4] (first difference at index 2)"),
+            fails("int64 shorter", test@equal_list_int64("l", i12, i123), "l: got [1, 2], want [1, 2, 3] (got 2 elements, want 3)"),
+            fails("int64 empty", test@equal_list_int64("l", i_none, i12), "l: got [], want [1, 2] (got 0 elements, want 2)"),
+            fails("int64 long", test@equal_list_int64("l", i_long, i_long2), "l: got [1, 2, 3, 4, 5, 6, 7, 8, ...], want [1, 2, 3, 4, 5, 6, 7, 8, ...] (first difference at index 9)"),
+            passes("float64 equal", test@equal_list_float64("l", f_a, f_a, zero)),
+            passes("float64 within tolerance", test@equal_list_float64("l", f_a, f_b, 0.5)),
+            fails("float64 differs", test@equal_list_float64("l", f_a, f_b, zero), "l: got [0.5, 1.5], want [0.5, 1.75] (first difference at index 1)"),
+            passes("boolean equal", test@equal_list_boolean("l", b_a, b_a)),
+            fails("boolean differs", test@equal_list_boolean("l", b_a, b_b), "l: got [true, false], want [true, true] (first difference at index 1)"),
+            passes("atom equal", test@equal_list_atom("l", a_a, a_a)),
+            fails("atom longer", test@equal_list_atom("l", a_a, a_b), "l: got [:ok, :error], want [:ok] (got 2 elements, want 1)"),
+            passes("string equal", test@equal_list_string("l", s_a, s_a)),
+            fails("string differs", test@equal_list_string("l", s_a, s_b), "l: got [\"a\", \"b\"], want [\"a\", \"c\"] (first difference at index 1)")
+        ]
+    produces
+        pure test@group("lists", checks)
+    end
+}
+
+fn pairs() -> (int64, int64, string) {
+    zero: float64 <- 0.0;
+    half: (boolean, float64) <- (true, 0.5);
+    quarter: (boolean, float64) <- (true, 0.25);
+    one_and_half: (boolean, float64) <- (true, 1.5);
+    refused: (boolean, float64) <- (false, 0.0);
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            passes("ok_int64", test@ok_int64("p", (true, 3), 3)),
+            fails("ok_int64 refused", test@ok_int64("p", (false, 0), 3), "p: got (false, 0), want (true, 3)"),
+            fails("ok_int64 wrong value", test@ok_int64("p", (true, 4), 3), "p: got (true, 4), want (true, 3)"),
+            passes("ok_float64", test@ok_float64("p", half, 0.5, zero)),
+            fails("ok_float64 refused", test@ok_float64("p", refused, 0.5, zero), "p: got (false, 0.0), want (true, 0.5)"),
+            fails("ok_float64 wrong value", test@ok_float64("p", quarter, 0.5, zero), "p: got (true, 0.25), want (true, 0.5)"),
+            passes("ok_string", test@ok_string("p", (true, "x"), "x")),
+            fails("ok_string refused", test@ok_string("p", (false, ""), "x"), "p: got (false, \"\"), want (true, \"x\")"),
+            passes("refused_int64", test@refused_int64("p", (false, 0))),
+            fails("refused_int64 accepted", test@refused_int64("p", (true, 7)), "p: got (true, 7), want a refusal (false, _)"),
+            passes("refused_float64", test@refused_float64("p", refused)),
+            fails("refused_float64 accepted", test@refused_float64("p", one_and_half), "p: got (true, 1.5), want a refusal (false, _)"),
+            passes("refused_string", test@refused_string("p", (false, ""))),
+            fails("refused_string accepted", test@refused_string("p", (true, "y")), "p: got (true, \"y\"), want a refusal (false, _)")
+        ]
+    produces
+        pure test@group("pairs", checks)
+    end
+}
+
+fn texts() -> (int64, int64, string) {
+    nan: float64 <- 0.0 / 0.0;
+    inf: float64 <- 1.0 / 0.0;
+    ninf: float64 <- 0.0 - inf;
+    neg: float64 <- 0.0 - 42.5;
+    sum: float64 <- 0.1 + 0.2;
+    third: float64 <- 2.0 / 3.0;
+    long: string <- "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+    cut: string <- "\"01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\"...";
+    sequence proc[mem(normal)]
+        checks: List[(int64, int64, string), mem(normal)] <- [
+            test@equal_string("int64 zero", test@text_int64(0), "0"),
+            test@equal_string("int64 negative", test@text_int64(0 - 1205), "-1205"),
+            test@equal_string("int64 largest", test@text_int64(9223372036854775807), "9223372036854775807"),
+            test@equal_string("uint64 largest", test@text_uint64(to_uint64(0 - 1)), "18446744073709551615"),
+            test@equal_string("float64 tenth", test@text_float64(0.1), "0.1"),
+            test@equal_string("float64 sum rounds", test@text_float64(sum), "0.3"),
+            test@equal_string("float64 whole", test@text_float64(100.0), "100.0"),
+            test@equal_string("float64 negative", test@text_float64(neg), "-42.5"),
+            test@equal_string("float64 third", test@text_float64(third), "0.666666666666667"),
+            test@equal_string("float64 small", test@text_float64(0.00001), "0.00001"),
+            test@equal_string("float64 smaller", test@text_float64(1.0e-7), "1.0e-7"),
+            test@equal_string("float64 large plain", test@text_float64(123456789012345.0), "123456789012345.0"),
+            test@equal_string("float64 large", test@text_float64(6.02214076e23), "6.02214076e23"),
+            test@equal_string("float64 largest", test@text_float64(1.7976931348623157e308), "1.79769313486232e308"),
+            test@equal_string("float64 smallest", test@text_float64(5.0e-324), "4.94065645841247e-324"),
+            test@equal_string("float64 zero", test@text_float64(0.0), "0.0"),
+            test@equal_string("float64 nan", test@text_float64(nan), "nan"),
+            test@equal_string("float64 inf", test@text_float64(inf), "inf"),
+            test@equal_string("float64 -inf", test@text_float64(ninf), "-inf"),
+            test@equal_string("boolean", test@text_boolean(false), "false"),
+            test@equal_string("char", test@text_char('Z'), "'Z'"),
+            test@equal_string("char backslash", test@text_char('\\'), "'\\\\'"),
+            test@equal_string("char tab", test@text_char('\t'), "'\\t'"),
+            test@equal_string("char control", test@text_char(char_of_code(0)), "U+0000"),
+            test@equal_string("atom", test@text_atom(:not_found), ":not_found"),
+            test@equal_string("string", test@text_string("tab\there"), "\"tab\\there\""),
+            test@equal_string("string long", test@text_string(long), cut)
+        ]
+    produces
+        pure test@group("texts", checks)
+    end
+}
+
+fn main() -> atom {
+    sequence proc[mem(normal)]
+        suites: List[(int64, int64, string), mem(normal)] <- [
+            results(),
+            combining(),
+            equality(),
+            floats(),
+            ordering(),
+            strings(),
+            lists(),
+            pairs(),
+            texts()
+        ]
+    produces
+        pure test@report("test", suites)
+    end
+}

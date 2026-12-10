@@ -1,0 +1,18 @@
+// A project that tests its own module, calc, with this extension, the way users will. CI
+// installs the release zip it has just built into ./ext/, then runs the program and its tests:
+//
+//   tools/package.sh
+//   cd examples/calculator
+//   silica install ../../dist/test.zip
+//   silica run .         # this program
+//   silica test .        # calc_test.silica, written with the test extension
+
+use calc;
+
+fn main() -> atom {
+    sequence proc[device_io]
+        _: atom <- println(calc@describe(calc@add(2, 3)))
+    produces
+        pure :ok
+    end
+}
