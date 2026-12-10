@@ -1,5 +1,11 @@
 # extension-test
 
+> [!IMPORTANT]
+> **Cryptography: what this extension uses, and where**
+>
+> - **[Cryptography](contract/cryptography.md)**: every algorithm, protocol, key and certificate.
+> - **[Cryptographic bill of materials (CBOM)](contract/cbom.cdx.json)**: the same facts in machine-readable form (CycloneDX 1.6).
+
 The official unit testing library for Silica. It gives `*_test.silica` programs typed checks
 (`equal_int64`, `ok_string`, `equal_list_atom`, ...), named groups, and a report that names
 every failure with the values involved and returns the `:ok` that `silica test` looks for.
@@ -56,8 +62,10 @@ ln -s ext/test/test.silica test.silica
 | [`src/test_test.silica`](src/test_test.silica) | Its own tests, written with it: every check on a passing and a failing case, with the exact failure line |
 | [`SPEC.md`](SPEC.md) | The specification users and AI agents read |
 | [`silica.bom`](silica.bom) | The bill of materials: name, version, compilers and targets, exported modules |
+| [`contract/`](contract) | What cryptography the extension uses: the CBOM (`cbom.cdx.json`) and its readable view (`cryptography.md`). Both ship in the release |
 | [`examples/calculator/`](examples/calculator) | A project with its own module and a test written with this library |
 | [`tools/package.sh`](tools/package.sh) | Builds the release zip from `silica.bom` |
+| [`tools/check_cbom.py`](tools/check_cbom.py) | Checks that the CBOM is well formed and agrees with the source |
 | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Tests on every platform, then releases each merge into `main` |
 
 ## Develop
@@ -65,6 +73,7 @@ ln -s ext/test/test.silica test.silica
 ```bash
 silica test src                  # the library's own tests
 tools/package.sh                 # dist/test.zip, as the release builds it
+python3 -I tools/check_cbom.py   # the CBOM is well formed and agrees with the source
 
 cd examples/calculator           # try the zip the way a user would
 silica install ../../dist/test.zip
@@ -79,8 +88,9 @@ A change to a check's failure line is a breaking change (SPEC.md §10.2): update
 Every merge into `main` that passes the tests is released by the
 [Build and release](.github/workflows/release.yml) workflow, as `vX.Y.Z`:
 
-- **`test.zip`**: `test.silica`, `SPEC.md`, `silica.bom` with the release version written in,
-  `README.md` and `LICENSE`. `silica install test` downloads it into a project's `ext/test/`.
+- **`test.zip`**: `test.silica`, `SPEC.md`, `silica.bom` and the CBOM with the release version
+  written in, `contract/cryptography.md`, `README.md` and `LICENSE`. `silica install test`
+  downloads it into a project's `ext/test/`.
 - **`SPEC.md`**, on its own.
 
 Each release bumps the patch number of the newest tag. To start a new minor or major version,
